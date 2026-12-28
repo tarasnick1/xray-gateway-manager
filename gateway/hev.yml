@@ -1,0 +1,11 @@
+tunnel:
+  name: tun0
+  mtu: 1400
+  ipv4: 198.18.0.1
+socks5:
+  address: 127.0.0.1
+  port: 1080
+  udp: udp
+misc:
+  log-level: warn
+  log-file: stdout

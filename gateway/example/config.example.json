@@ -1,0 +1,19 @@
+{
+  "log": {"access": "none", "loglevel": "warning"},
+  "inbounds": [{
+    "listen": "127.0.0.1", "port": 1080, "protocol": "socks",
+    "settings": {"auth": "noauth", "udp": true, "ip": "127.0.0.1"}
+  }],
+  "outbounds": [{
+    "protocol": "vless",
+    "settings": {
+      "address": "vpn.example.org", "port": 443,
+      "id": "00000000-0000-4000-8000-000000000000", "encryption": "none"
+    },
+    "streamSettings": {
+      "network": "ws", "security": "tls",
+      "tlsSettings": {"serverName": "vpn.example.org"},
+      "wsSettings": {"host": "vpn.example.org", "path": "/example"}
+    }
+  }]
+}

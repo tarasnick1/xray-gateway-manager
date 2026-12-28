@@ -1,0 +1,21 @@
+name: xgm-test
+services:
+  chr:
+    image: local/xgm-chr:7.25.3
+    restart: unless-stopped
+    build: .
+    volumes:
+      - ./disk:/disk
+    ports:
+      - "127.0.0.1:18443:8443"
+    networks:
+      lab:
+        ipv4_address: 172.30.83.2
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+networks:
+  lab:
+    name: xgm-lab
+    ipam:
+      config:
+        - subnet: 172.30.83.0/28

@@ -1,0 +1,16 @@
+name: xray-gateway-manager
+services:
+  panel:
+    build: .
+    image: local/xgm-panel:1
+    ports:
+      - "127.0.0.1:8787:8787"
+      - "127.0.0.1:10881:1080"
+    environment:
+      XGM_SOCKS: "0.0.0.0:1080"
+    volumes:
+      - ./data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped

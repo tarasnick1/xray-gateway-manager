@@ -1,0 +1,295 @@
+# Установка шлюза Xray на MikroTik RouterOS 7
+
+Эта инструкция рассчитана на **RouterOS 7.25.3, ARM 32-bit, IPv4**. Она проводит от чистого роутера до проверки одного клиента и затем всей LAN. Настраивайте из доверенной локальной сети в WinBox. Выполняйте блоки по одному. На действующем роутере сначала проверьте, какие объекты уже созданы.
+
+> **Для действующего hEX с xray-v5** начните с [обновления](#upgrade). Повторно создавать мост, veth, DNS и таблицу маршрутизации не нужно. В старой версии ручная правка `ip rule` теряется при перезапуске. Образы из релиза применяют исправление при каждом запуске.
+
+## 1. Что скачать
+
+Откройте [приватные релизы](https://github.com/tarasnick1/xray-gateway-manager/releases/latest) под аккаунтом с доступом. Скачайте **один** TAR шлюза, `SHA256SUMS` и `config.example.json`. Архивы `xgm-panel-*.tar.gz` предназначены для Docker на NAS.
+
+| Устройство | Файл |
+|---|---|
+| hEX, на котором обычный ARM-образ падал с `signal 4`, либо неизвестны возможности FPU | `xray-armv5.tar` |
+| ARMv7 с аппаратным VFPv3 и совместимым ARM hard-float окружением | `xray-armv7.tar` |
+| MIPS, MMIPS, SMIPS, TILE, ARM64 или x86 | Эти два файла для них не предназначены |
+
+Имя hEX встречается у разных моделей. Сначала проверьте `architecture-name`. Одного вывода `uname -m = armv7l` недостаточно для выбора ARMv7. Начните с ARMv5 при сомнении. Примеры ниже используют ARMv5. Для ARMv7 замените имя файла при проверке и в `/container add`.
+
+В каталоге загрузки на Mac сверяйте именно выбранные файлы. На Linux вместо `shasum -a 256 -c -` используйте `sha256sum -c -`.
+
+```sh
+grep -E '  (xray-armv5.tar|config.example.json)$' SHA256SUMS | shasum -a 256 -c -
+```
+
+Должно быть две строки `OK`. Сохраните TAR на компьютере для отката, на роутер загружайте без распаковки.
+
+## 2. Инвентаризация и резервная копия
+
+```routeros
+/system resource print
+/system package print
+/system device-mode print
+/file print
+/disk print
+/interface bridge print
+/interface veth print detail
+/ip address print
+/ip firewall filter print
+/ip firewall nat print
+/ip firewall mangle print
+/routing table print
+/ip dns print
+/ip dhcp-server network print
+/export file=before-xgm
+```
+
+Скачайте экспорт из Files и сделайте защищённый паролем System Backup через WinBox. Отдельно сохраните конфигурацию Xray и прежний образ. Экспорт RouterOS не содержит файлов контейнера. Не публикуйте резервные копии. Для изменений сети используйте Safe Mode в WinBox или Ctrl+X в терминале. Применяйте небольшими шагами, подтвердите изменения перед плановой перезагрузкой.
+
+Установите пакет `container` из **Extra packages** для точной версии и архитектуры RouterOS, если его нет. Загрузите соответствующий NPK через Files, перезагрузите и проверьте `/system package print`. Если `container=no`, нужен физический доступ для подтверждения команды. Следуйте таймеру и подсказке устройства. Не удерживайте Reset при загрузке.
+
+```routeros
+/system device-mode update container=yes
+```
+
+После подтверждения и перезагрузки проверьте `/system device-mode print` и `/container print`. `fetch` для установки через Files не нужен. Выделите место одновременно под TAR, распакованные слои и временные файлы. Для постоянной работы предпочтителен отдельный диск ext4. В примере диск уже смонтирован как `disk1`. При использовании внутреннего хранилища уберите `disk1/` во всех путях, проверьте свободное место и сохранность файлов после перезагрузки. Не форматируйте диск с данными.
+
+## 3. Адресный план и конфигурация Xray
+
+| Назначение | Пример |
+|---|---|
+| LAN, IP роутера | `bridge`, `192.168.88.1/24` |
+| Тестовый клиент, NAS | `192.168.88.50`, `192.168.88.10` |
+| Сеть контейнеров | `br-containers`, `172.30.90.1/24` |
+| Интерфейс и IP шлюза | `veth-xray`, `172.30.90.2/24` |
+| Имя контейнера и таблицы | `xray-gw`, `to-youtube` |
+
+Замените LAN-интерфейс на фактический, например `br1`. Сети не должны пересекаться с LAN, VPN, WAN или Docker. При уже существующей сети сохраните её адреса и имена во всех командах. В командах RouterOS вводите только саму строку с ведущим `/`, без приглашения терминала.
+
+Создайте на компьютере приватную копию примера. Впишите адрес, порт, UUID, SNI, Host и путь своего сервера. Образец рассчитан на VLESS поверх WebSocket с TLS и содержит заведомо фиктивный сервер. Для Reality или XHTTP замените весь outbound по данным провайдера. Подписка и URI `vless://` сами по себе не являются файлом Xray.
+
+```sh
+umask 077
+cp config.example.json config.json
+chmod 600 config.json
+```
+
+Сохраните один SOCKS inbound с `listen=127.0.0.1`, `port=1080`, `udp=true`. Не публикуйте SOCKS на LAN. В образе нет geoip.dat и geosite.dat. Внешний профиль с такими зависимостями потребует адаптации. Для проверки синтаксиса в Docker с поддержкой эмуляции ARM после редактирования можно выполнить
+
+```sh
+docker load -i xray-armv5.tar
+docker run --rm --network none --platform linux/arm/v5 \
+  -v "$PWD/config.json:/etc/xray/config.json:ro" \
+  local/xgm-gateway:26.12.22-armv5 check
+```
+
+`Configuration OK` подтверждает корректность структуры. Подключение к серверу проверяется отдельно. В WinBox → Files создайте `disk1/xray-config`, загрузите туда только `config.json`. TAR поместите в `disk1/`. Если используется прежнее монтирование, положите файл в его существующий `src`.
+
+## 4. Изолированный мост и выход в интернет
+
+Только при отсутствии этих объектов выполните
+
+```routeros
+/interface bridge add name=br-containers comment="XGM gateway"
+/ip address add address=172.30.90.1/24 interface=br-containers comment="XGM bridge"
+/interface veth add name=veth-xray address=172.30.90.2/24 gateway=172.30.90.1
+/interface bridge port add bridge=br-containers interface=veth-xray
+/interface bridge port print where interface=veth-xray
+/interface list member print where list=WAN
+/ip firewall nat print where chain=srcnat
+```
+
+Обычный `masquerade out-interface-list=WAN` без ограничения источника уже обслуживает контейнер, если реальный выход входит в WAN. Если подходящего правила нет и WAN настроен, добавьте только для подсети контейнера
+
+```routeros
+/ip firewall nat add chain=srcnat src-address=172.30.90.0/24 out-interface-list=WAN action=masquerade comment="XGM container WAN"
+```
+
+Для PPPoE без списка WAN укажите `out-interface=pppoe-out1` вместо `out-interface-list=WAN` с реальным именем. Проверьте порядок NAT и фильтрации. При строгом forward разрешите из LAN только нужные потоки в `br-containers` и от `172.30.90.2` к настроенным DNS и серверу через WAN. Обратные пакеты должны проходить по established,related. Запретите новые подключения из контейнера к управляющим портам роутера и в доверенные сети. Не добавляйте общий `accept forward` и не объединяйте мост контейнера с LAN.
+
+## 5. Импорт и запуск
+
+```routeros
+/container mounts print detail
+/file print where name~"xray"
+```
+
+Если списка `xray-config` нет, создайте его один раз
+
+```routeros
+/container mounts add list=xray-config src=disk1/xray-config dst=/etc/xray mode=ro
+```
+
+На чистой установке выберите новый пустой root-dir. Дождитесь окончания распаковки, когда флаг `E` сменится на `S` без ошибки.
+
+```routeros
+/container add name=xray-gw file=disk1/xray-armv5.tar interface=veth-xray root-dir=disk1/xray-gw-root mountlists=xray-config dns=9.9.9.9 logging=yes start-on-boot=no comment="XGM gateway"
+/container print detail
+```
+
+```routeros
+/container start [find where name="xray-gw"]
+/container print detail
+/log print where topics~"container"
+/ping 172.30.90.2 count=5
+/ip arp print detail where address=172.30.90.2
+```
+
+Ищите флаг `R`, `SOCKS ready` и `GATEWAY_READY`. В ARP ожидаются MAC и состояние reachable либо stale. Войдите в контейнер
+
+```routeros
+/container shell xray-gw
+```
+
+Только в оболочке Linux с приглашением `/ #` выполните
+
+```sh
+ip addr
+ip rule
+ip route show table 110
+ping -c 3 172.30.90.1
+ping -c 3 9.9.9.9
+exit
+```
+
+В RouterOS 7.25.3 ожидаемый порядок — `local` с приоритетом 200, `iif veth-xray lookup 110` с 1000, затем `main`. В таблице 110 должен быть `default dev tun0`. Ping проверяет связь контейнера с внешней сетью. Для проверки прохода через Xray нужен клиентский запрос.
+
+## 6. DNS и список youtube
+
+Клиенты должны использовать DNS роутера. Проверьте DHCP и настройки телевизора. Если требуется `allow-remote-requests=yes`, сначала ограничьте входящие DNS-запросы TCP/UDP 53 доверенными сетями и заблокируйте внешние обращения со всех WAN, включая IPv6. Проверьте порядок правил перед включением. Не открывайте публичный резолвер.
+
+```routeros
+/ip dns print
+/ip dns static print detail where address-list="youtube"
+/ip firewall address-list print count-only where list="youtube"
+```
+
+Если DNS-защита уже настроена, но DNS-клиенты отключены, выполните `/ip dns set allow-remote-requests=yes`. Выберите один из способов наполнения списка.
+
+* **Через панель.** Настройте [HTTPS REST](#rest), откройте «Списки сервисов → YouTube → Сравнить с RouterOS». Просмотрите изменения, примените, затем при необходимости включите «Авто». Кнопка «Обновить IP» запрашивает контрольные имена и считывает динамические адреса.
+* **Вручную.** На пустом списке добавьте записи ниже. Замените `9.9.9.9` на доступный DNS при необходимости. Существующие одноимённые правила проверьте до добавления.
+
+```routeros
+/ip dns static add name=youtube.com type=FWD forward-to=9.9.9.9 match-subdomain=yes address-list=youtube comment="XGM manual DNS"
+/ip dns static add name=googlevideo.com type=FWD forward-to=9.9.9.9 match-subdomain=yes address-list=youtube comment="XGM manual DNS"
+/ip dns static add name=ytimg.com type=FWD forward-to=9.9.9.9 match-subdomain=yes address-list=youtube comment="XGM manual DNS"
+/ip dns static add name=youtubei.googleapis.com type=FWD forward-to=9.9.9.9 match-subdomain=yes address-list=youtube comment="XGM manual DNS"
+/ip dns static add name=youtube.googleapis.com type=FWD forward-to=9.9.9.9 match-subdomain=yes address-list=youtube comment="XGM manual DNS"
+/ip dns static add name=youtu.be type=FWD forward-to=9.9.9.9 match-subdomain=yes address-list=youtube comment="XGM manual DNS"
+/ip dns static add name=youtube-nocookie.com type=FWD forward-to=9.9.9.9 match-subdomain=yes address-list=youtube comment="XGM manual DNS"
+```
+
+Запросите `nslookup www.youtube.com 192.168.88.1` с клиента. Проверьте появление IP в списке. Записи зависят от запросов и TTL. Собственный DoH/DoT клиента может обойти DNS роутера. Общие адреса CDN могут захватить и посторонние сайты. Данный маршрут не управляет IPv6.
+
+## 7. Сначала один клиент, затем LAN
+
+Убедитесь, что нужных маршрутов и правил ещё нет. **FastTrack обрабатывает основную таблицу.** При активном FastTrack исключите из него выбранные соединения в обе стороны. Для короткого теста в Safe Mode можно временно отключить конкретные активные правила FastTrack через WinBox, предварительно записав их состояние. Существующие соединения могут сохранить прежний путь. Запускайте новое воспроизведение после изменения правил. Не очищайте целиком таблицу соединений.
+
+```routeros
+/ip firewall filter print detail where action=fasttrack-connection
+/routing table print
+/ip route print detail where routing-table=to-youtube
+/ip firewall mangle print detail
+```
+
+Создавайте только отсутствующие объекты. Маршрут по умолчанию добавляется исключительно в `to-youtube`. Для существующего маршрута `YouTube via Xray` с тем же шлюзом оставьте его на месте. На уже настроенной LAN не дублируйте mangle.
+
+```routeros
+/routing table add name=to-youtube fib
+/ip route add dst-address=0.0.0.0/0 gateway=172.30.90.2@main routing-table=to-youtube distance=1 comment="XGM YouTube route"
+/ip firewall mangle add chain=prerouting in-interface=bridge src-address=192.168.88.50/32 dst-address-list=youtube dst-address-type=!local protocol=tcp dst-port=80,443 action=mark-routing new-routing-mark=to-youtube passthrough=no comment="XGM YouTube TCP" disabled=yes
+/ip firewall mangle add chain=prerouting in-interface=bridge src-address=192.168.88.50/32 dst-address-list=youtube dst-address-type=!local protocol=udp dst-port=443 action=mark-routing new-routing-mark=to-youtube passthrough=no comment="XGM YouTube QUIC" disabled=yes
+/ip route print detail where routing-table=to-youtube
+```
+
+Ожидается активный маршрут с `immediate-gw=172.30.90.2%br-containers`. Проверьте, что более ранние правила prerouting не завершают обработку и не конфликтуют с IPsec, PCC и другими VPN. Ограничение `in-interface=bridge` не даёт отправить собственный трафик Xray обратно в туннель. Включайте поэтапно
+
+```routeros
+/ip firewall mangle enable [find where comment="XGM YouTube TCP"]
+/ip firewall mangle enable [find where comment="XGM YouTube QUIC"]
+/ip firewall mangle print stats where comment~"^XGM YouTube"
+/interface monitor-traffic veth-xray once
+/system resource cpu print
+```
+
+Откройте видео на тестовом устройстве, повторите последние три команды. Должны расти счётчики TCP или QUIC и проходить трафик через veth. Убедитесь, что другие сайты работают как раньше. Если UDP у провайдера недоступен, выключение маркировки QUIC отправит UDP в основной маршрут. Для проверки TCP используйте клиент с выключенным QUIC. Счётчики доказывают выбор пути на маршрутизаторе, но сами по себе не подтверждают доступность удалённого сервера.
+
+После проверки замените адрес одного клиента подсетью LAN и включите автозапуск
+
+```routeros
+/ip firewall mangle set [find where comment="XGM YouTube TCP"] src-address=192.168.88.0/24
+/ip firewall mangle set [find where comment="XGM YouTube QUIC"] src-address=192.168.88.0/24
+/container set [find where name="xray-gw"] start-on-boot=yes
+```
+
+Для гостевых VLAN и других сервисов создайте отдельные правила с подходящими интерфейсами, списками и портами. Исключения FastTrack сохраните для всех задействованных клиентов. При остановке контейнера маркированные соединения могут пропасть. Автоматического переключения в WAN нет.
+
+<a id="rest"></a>
+## 8. Связь панели с RouterOS по HTTPS
+
+Панель можно запустить на [Synology](SYNOLOGY.md) или [Mac](PANEL.md). Шлюз работает и без неё. Пример использует IP NAS `192.168.88.10` и IP роутера `192.168.88.1`. Учитывайте фактический адрес источника после NAT.
+
+1. В WinBox проверьте дату, NTP, IP → Services → www-ssl и существующие сертификаты. Если сервис уже настроен, не затирайте привязки и ограничения доступа. На новой установке создайте сертификат с закрытым ключом и SAN адреса роутера. Например, в доверенной локальной сети можно использовать самоподписанный сертификат с проверкой отпечатка.
+
+```routeros
+/certificate add name=xgm-tls common-name=xgm-router subject-alt-name=IP:192.168.88.1 key-usage=digital-signature,key-encipherment,tls-server days-valid=365
+/certificate sign xgm-tls
+/certificate print detail where name="xgm-tls"
+/ip service print detail where name="www-ssl"
+```
+
+2. Дождитесь выпуска сертификата. Только для ранее неиспользуемого www-ssl выполните следующую команду. Она заменяет список разрешённых адресов сервиса. Оставьте доступ к WinBox. Ограничьте порт 443 в input доверенным адресом NAS. Не открывайте его со стороны WAN.
+
+```routeros
+/ip service set [find where name="www-ssl"] disabled=no certificate=xgm-tls port=443 tls-version=only-1.2 address=192.168.88.10/32
+/user group add name=xgm-sync policy=read,write,api,rest-api
+```
+
+3. В System → Users создайте пользователя `xgm` с уникальным длинным паролем, группой `xgm-sync` и Allowed Address `192.168.88.10/32`. Право write широкое, оно распространяется на конфигурацию RouterOS. Используйте отдельную учётную запись. Разрешите DNS NAS → роутер по UDP/TCP 53 для контрольных запросов. Не используйте admin роутера.
+4. Сверьте SHA-256 сертификата по доверенному каналу. Если в WinBox показан только короткий отпечаток, экспортируйте публичный сертификат без ключа из WinBox, скачайте его на Mac и выполните `openssl x509 -in xgm-tls.crt -noout -fingerprint -sha256`. Для DER добавьте `-inform DER`. Нужны 64 шестнадцатеричных знака. Не копируйте префикс `SHA256 Fingerprint=`.
+5. В «Подключении» укажите `https://192.168.88.1` без `/rest` и завершающего слеша, логин, пароль и проверенный отпечаток. Сохраните. При смене подключения автоотправка отключается, нужно заново сверить списки. При перевыпуске сертификата обновите отпечаток и пароль в панели. При HTTP 403 проверьте rest-api и доступность REST по HTTPS для вашей версии.
+
+Панель пишет свои записи с комментарием `xgm:<сервис>`. Не присваивайте такой комментарий ручным правилам. Маршрутизация, SSH, файлы и конфигурация активного Xray на MikroTik через панель не изменяются.
+
+<a id="upgrade"></a>
+## 9. Обновление существующего xray-v5 и откат
+
+1. Запишите вывод `/container print detail`, `/container mounts print detail` и `/ip firewall mangle print detail`. Сохраните прежний TAR и `config.json` отдельно. Проверьте свободное место. На действующем устройстве сохраните текущие имена, сеть и монтирование. Внутренний каталог `/xray-config` можно оставить на месте.
+2. Отключите только правила, которые направляют трафик в этот шлюз. Для исходного варианта с именами `YouTube Xray TCP` и `YouTube Xray QUIC` используйте команды ниже. Для новой схемы смотрите следующий блок. Во время обхода выбранный трафик пойдёт напрямую через основной маршрут. Если это недопустимо, временно отключите клиентов перед работами.
+
+```routeros
+/ip firewall mangle disable [find where comment="YouTube Xray TCP"]
+/ip firewall mangle disable [find where comment="YouTube Xray QUIC"]
+/container stop [find where name="xray-v5"]
+/container print detail
+```
+
+3. Дождитесь `S`. Одна veth не предназначена для двух экземпляров. Только после проверки резервных копий, независимого монтирования и имени удалите старый экземпляр через WinBox → Containers. Это может удалить его root-dir. Сохраните мост, veth, mount list, таблицу и конфигурацию. Если TAR старой версии имеет то же имя, загружайте новый под другим именем и укажите его в `file=`.
+4. Повторите шаги 5 и 7 с фактическими адресами, новым пустым root-dir и прежним `mountlists=xray-config`. Ручная коррекция `ip rule` новой версии не требуется. Включите только ранее активные правила после ping и проверки ARP. Проверьте ещё раз после плановой перезагрузки.
+
+**Быстрый откат для новых правил** выполняется в таком порядке
+
+```routeros
+/ip firewall mangle disable [find where comment="XGM YouTube TCP"]
+/ip firewall mangle disable [find where comment="XGM YouTube QUIC"]
+/ip route disable [find where comment="XGM YouTube route"]
+/container set [find where name="xray-gw"] start-on-boot=no
+/container stop [find where name="xray-gw"]
+```
+
+Верните исходное состояние FastTrack, DNS и DHCP, если их меняли. Для возврата версии импортируйте сохранённый TAR в чистый root-dir и подключите прежний конфиг. При возврате к первой сборке с `pref 1` восстановите рабочий приоритет 1000 внутри контейнера перед включением трафика. Не удаляйте все правила, маршруты или списки по общему шаблону.
+
+## Диагностика
+
+| Симптом | Что проверить |
+|---|---|
+| `signal 4 (Illegal instruction)` даже при запуске shell | Проверьте архитектуру RouterOS. Для совместимой ARM-модели используйте ARMv5, включая базовый BusyBox. |
+| `mount /etc/xray/config.json read-only` | В Files должен быть файл, а не вложенный каталог. Проверьте `src`, `dst=/etc/xray` и `mode=ro`. |
+| ARP incomplete, ping не идёт | Проверьте `/interface bridge port print where interface=veth-xray`, маски, VLAN и порядок `ip rule`. |
+| Нет `tun0` или `GATEWAY_READY` | Проверьте логи, наличие `/dev/net/tun`, возможности ядра и версию пакета. Не включайте privileged без разбора причины. |
+| Список пуст или mangle показывает нули | Проверьте DNS телевизора, кэш, DoH, IPv6, фактический входной интерфейс, src-address и FastTrack. |
+| IP в списке есть, видео не играет | Проверьте исходящий NAT контейнера, время TLS, профиль сервера и поддержку UDP. Сравните TCP и QUIC раздельно. |
+| `fetch not allowed by device-mode` | Используйте Files для загрузки и браузер LAN-клиента для теста. |
+| После перезапуска нет связи | Проверьте `start-on-boot`, наличие диска и приоритет `1000`. |
+
+Официальные справочники MikroTik могут описывать более новую версию. Сверяйте поля через F1 на вашем устройстве. См. [Containers](https://manual.mikrotik.com/docs/containers/), [справочник команд](https://manual.mikrotik.com/docs/cli-reference/container/), [DNS](https://manual.mikrotik.com/docs/network-management/dns/), [обработку маршрутов](https://manual.mikrotik.com/docs/user-guides/routing-and-networking-protocols/routing-decision/) и [REST API](https://manual.mikrotik.com/docs/developer-guides/rest-api/).

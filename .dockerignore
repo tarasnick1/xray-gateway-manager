@@ -1,0 +1,7 @@
+**
+!dist/
+!dist/xgm-linux-*
+!dist/ca-certificates.crt
+
+!dist/xray-*
+!dist/LICENSE.Xray

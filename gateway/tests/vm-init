@@ -1,0 +1,57 @@
+#!/bin/sh
+export PATH=/bin:/usr/bin:/sbin:/usr/sbin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+exec </dev/console >/dev/console 2>&1
+set -e
+trap 'poweroff -f' EXIT
+for m in /mods/*.ko; do insmod "$m"; done
+grep -m1 Features /proc/cpuinfo || :
+ip link set lo up
+ip link add veth-xray type veth
+unshare -n sleep 120 &
+client=$!
+sleep 1
+ip link set veth0 netns "$client"
+ip addr add 192.168.77.2/24 dev veth-xray
+ip link set veth-xray up
+nsenter -t "$client" -n sh -ec 'ip link set lo up; ip addr add 192.168.77.1/24 dev veth0; ip link set veth0 up; ip route add default via 192.168.77.2'
+ip route add default via 192.168.77.1
+# Mirror RouterOS 7.25.3 priorities in this isolated VM only.
+ip rule add pref 200 lookup local
+ip rule del pref 0 lookup local
+ip rule add pref 2147483646 lookup main
+ip rule add pref 2147483647 lookup default
+ip rule del pref 32766 lookup main
+ip rule del pref 32767 lookup default
+mkdir -p /etc/xray /www
+echo ARM_GATEWAY_TEST_OK >/www/index.html
+httpd -p 127.0.0.1:8080 -h /www
+nc -u -l -s 127.0.0.1 -p 8080 -e /bin/cat &
+cat > /etc/xray/config.json <<'JSON'
+{"log":{"loglevel":"warning","access":"none"},"inbounds":[{"listen":"0.0.0.0","port":1080,"protocol":"socks","settings":{"auth":"noauth","udp":true,"ip":"127.0.0.1"}}],"outbounds":[{"protocol":"freedom","settings":{"redirect":"127.0.0.1:8080"}}]}
+JSON
+mv /bin/netstat /bin/netstat.disabled
+export GOMEMLIMIT=96MiB GOMAXPROCS=2
+/entrypoint.sh >/tmp/log 2>&1 &
+gateway=$!
+for i in $(seq 1 35); do
+  grep -q GATEWAY_READY /tmp/log && break
+  kill -0 "$gateway" || break
+  sleep 1
+done
+cat /tmp/log
+ip rule list
+ip route show table 110
+grep -q GATEWAY_READY /tmp/log
+nsenter -t "$client" -n ping -c 2 -W 2 192.168.77.2 || { nsenter -t "$client" -n ip neigh show; exit 1; }
+ping -c 2 -W 2 192.168.77.1
+echo ARP_PING_OK
+nsenter -t "$client" -n wget -T 12 -qO- http://192.0.2.123/ >/tmp/result
+grep -x ARM_GATEWAY_TEST_OK /tmp/result
+echo ARM_UDP_TEST_OK | nsenter -t "$client" -n nc -u -w 2 192.0.2.123 5353 >/tmp/udp || :
+grep -x ARM_UDP_TEST_OK /tmp/udp
+kill "$gateway"
+wait "$gateway"
+echo VM_SHUTDOWN_OK

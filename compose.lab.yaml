@@ -1,0 +1,7 @@
+services:
+  panel:
+    networks: [default,lab]
+networks:
+  lab:
+    name: xgm-lab
+    external: true
