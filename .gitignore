@@ -26,3 +26,6 @@ admin-password.txt
 .idea/
 .vscode/
 /docs/superpowers/
+
+/lab/virtual-dsm/storage/
+.xgm-check.*/

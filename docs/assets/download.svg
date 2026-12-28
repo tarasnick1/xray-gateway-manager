@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="46" viewBox="0 0 200 46" role="img" aria-label="Скачать сборки">
+ <rect x=".5" y=".5" width="199" height="45" rx="10" fill="#116b59" stroke="#ffffff" stroke-opacity=".28"/>
+ <path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" transform="translate(14 11)" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+ <text x="48" y="29" fill="white" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="700">Скачать сборки</text>
+</svg>

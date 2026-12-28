@@ -9,4 +9,4 @@
 - [v2fly/domain-list-community](https://github.com/v2fly/domain-list-community) и [Telegram CIDR](https://core.telegram.org/resources/cidr.txt) загружаются во время работы.
 - Диски и пакеты MikroTik RouterOS в комплект не входят. Условия их использования определяет MikroTik.
 
-Проект распространяется в приватном репозитории. Отдельная лицензия на исходный код владельца не назначена.
+Отдельная лицензия на исходный код владельца не назначена.

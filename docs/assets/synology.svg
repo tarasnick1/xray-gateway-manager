@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="228" height="46" viewBox="0 0 228 46" role="img" aria-label="Панель на Synology">
+ <rect x=".5" y=".5" width="227" height="45" rx="10" fill="#244467" stroke="#ffffff" stroke-opacity=".28"/>
+ <path d="M3 4h18v6H3zM3 14h18v6H3zM7 7h1M7 17h1" transform="translate(14 11)" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+ <text x="48" y="29" fill="white" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="700">Панель на Synology</text>
+</svg>

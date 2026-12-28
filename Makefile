@@ -3,9 +3,10 @@ check:
 	go test -race ./...
 	go vet ./...
 	python3 -m json.tool gateway/example/config.example.json >/dev/null
-	for s in build.sh gateway/*.sh gateway/tests/vm-* deploy/synology/*.sh; do sh -n "$$s" || exit 1; done
+	for s in build.sh gateway/*.sh gateway/tests/vm-* deploy/synology/*.sh lab/virtual-dsm/*.sh; do sh -n "$$s" || exit 1; done
 	docker compose config --quiet
 	docker compose -f deploy/synology/compose.yaml config --quiet
+	docker compose -f lab/virtual-dsm/compose.yaml config --quiet
 
 panel:
 	./build.sh

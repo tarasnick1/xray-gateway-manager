@@ -1,0 +1,19 @@
+name: xgm-vdsm
+services:
+  dsm:
+    image: ghcr.io/vdsm/virtual-dsm@sha256:864e9ad6f4d3868b8bbdd9441afb13b72c93df13c55e5a350633f2b6cad2ca66
+    environment:
+      DISK_SIZE: "32G"
+      RAM_SIZE: "4G"
+      CPU_CORES: "2"
+    devices:
+      - /dev/kvm
+      - /dev/net/tun
+    cap_add: [NET_ADMIN]
+    ports:
+      - "127.0.0.1:15000:5000"
+      - "127.0.0.1:15022:22"
+    volumes:
+      - ./storage:/storage
+    stop_grace_period: 2m
+    restart: "no"
