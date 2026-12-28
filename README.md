@@ -16,8 +16,6 @@
 
 [![Получить прокси в Telegram — ProtectNet VPN](docs/assets/proxy.svg)](https://t.me/ProtectNetVPN_bot?start=referral_249245365)
 
-Ссылка на Telegram-бота реферальная. Автор может получить вознаграждение. Можно использовать собственный сервер.
-
 ## Выберите установку
 
 | Цель | Файлы релиза | Как проверить |
@@ -35,7 +33,7 @@
 
 [![Установить панель на Synology](docs/assets/synology.svg)](docs/SYNOLOGY.md)
 
-[Запуск на Mac](docs/PANEL.md) · [Архитектура](docs/ARCHITECTURE.md) · [Тестовый стенд Virtual DSM](lab/virtual-dsm/README.md)
+[Панель по шагам со скриншотами](docs/PANEL.md) · [Архитектура](docs/ARCHITECTURE.md) · [Тестовый стенд Virtual DSM](lab/virtual-dsm/README.md)
 
 ![Списки YouTube и других сервисов в Xray Manager перед первой синхронизацией с MikroTik](docs/assets/services.png)
 
