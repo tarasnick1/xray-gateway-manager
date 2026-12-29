@@ -48,6 +48,7 @@ type DB struct {
 	Active string
 }
 type GatewayInfo struct {
+	Deploy          Deployment
 	Feeds           []Subscription
 	Nodes           []Node
 	Active, Testing string

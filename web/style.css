@@ -51,3 +51,14 @@ table,tbody{display:block}thead{display:none}tbody tr{display:grid;grid-template
 #passError{margin-top:15px;font-size:13px;color:var(--red)}
 @media(max-width:930px){.accountLink b{display:none}.accountLink small{font-size:12px;color:#d0ddf3}.accountLink{padding:8px 3px}.account{gap:3px}}
 @media(max-width:400px){.accountLink .avatar{display:grid;width:32px;height:32px}.accountLink small{display:none}}
+
+.custom-logo{background:var(--soft);color:var(--blue);font-weight:700}
+.routing{border-top:1px solid var(--line);margin-top:20px;padding:0 0 12px}
+.routing small,#customService small{line-height:1.5;color:var(--sub)}
+.route-state{padding:6px 2px;white-space:nowrap;font-size:13px}
+th:last-child{text-align:right}
+.heading .actions{margin:0;flex-wrap:wrap}
+#customService label{display:block;margin-top:14px}
+#customService input,#customService textarea{display:block;margin:6px 0}
+@media(max-width:1100px){.route-state{font-size:12px;white-space:normal}.heading{flex-wrap:wrap}}
+@media(max-width:720px){td:nth-child(7){align-self:center}.route-state{width:100%;justify-content:flex-end}.heading .actions{justify-content:flex-start}.svc span{overflow-wrap:anywhere}}

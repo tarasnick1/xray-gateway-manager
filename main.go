@@ -27,10 +27,12 @@ type Event struct {
 	Failed      bool
 }
 type State struct {
-	Services []Service
-	Router   Router
-	Identity string
-	Events   []Event
+	RouteTemplate Row
+	Deploy        Deployment
+	Services      []Service
+	Router        Router
+	Identity      string
+	Events        []Event
 }
 type App struct {
 	g        Gateway
@@ -101,6 +103,7 @@ func (a *App) load() error {
 }
 
 type Request struct {
+	Mode                                                                             string
 	ID, Name, Action, Password, NewPassword, URL, User, Pin, Manual, Excluded, Token string
 	Enable                                                                           bool
 }
@@ -113,6 +116,12 @@ func (a *App) work(in Request, scheduled bool) (any, error) {
 	a.mu.Lock()
 	r := a.st.Router
 	a.mu.Unlock()
+	switch in.Action {
+	case "createService", "saveService", "removeLocal":
+		return a.customService(in)
+	case "routeStatus":
+		return r.routeStatus()
+	}
 	if in.Action == "connect" {
 		if in.Password == "" && r.URL == in.URL && r.User == in.User && r.Pin == in.Pin {
 			in.Password = r.Password
@@ -125,9 +134,19 @@ func (a *App) work(in Request, scheduled bool) (any, error) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if r != next {
+			if r.URL != next.URL || r.Pin != next.Pin {
+				a.st.Deploy = Deployment{}
+				a.st.RouteTemplate = nil
+			} else {
+				a.st.Deploy.Follow = false
+				a.st.Deploy.Failover = false
+			}
 			for i := range a.st.Services {
 				s := &a.st.Services[i]
 				s.Auto = false
+				s.Route = ""
+				s.Scope = nil
+				s.Published = false
 				s.Applied = 0
 				s.Live = nil
 				s.Observed = 0
@@ -153,6 +172,8 @@ func (a *App) work(in Request, scheduled bool) (any, error) {
 		var err error
 		var result any
 		switch in.Action {
+		case "routePreview", "routeApply", "cleanPreview", "cleanApply":
+			return a.routing(in, r, i, s)
 		case "refresh":
 			was := s.Current.Entries
 			s.Attempt = time.Now().Unix()
@@ -175,6 +196,9 @@ func (a *App) work(in Request, scheduled bool) (any, error) {
 				}
 			}
 		case "edit":
+			if s.Custom {
+				return nil, errors.New("Используйте редактор сервиса")
+			}
 			s.Manual, err = manual(in.Manual)
 			if err != nil {
 				return nil, err
@@ -236,6 +260,16 @@ func (a *App) work(in Request, scheduled bool) (any, error) {
 						} else if in.Action == "refresh" && (len(p.Remove) > 10 || len(p.Remove)*4 > p.Matched+len(p.Remove) || len(p.Add) > 40) {
 							err = errors.New("крупное изменение требует ручного сравнения")
 						} else {
+							if s.Custom && !s.Published {
+								s.Published = true
+								a.mu.Lock()
+								a.st.Services[i] = s
+								saveErr := a.save()
+								a.mu.Unlock()
+								if saveErr != nil {
+									return nil, saveErr
+								}
+							}
 							err = r.apply(p)
 							if err == nil {
 								var after Plan
@@ -254,6 +288,9 @@ func (a *App) work(in Request, scheduled bool) (any, error) {
 					}
 				}
 			}
+		}
+		if err == nil && in.Action == "refresh" && s.Auto && s.Route != "" {
+			err = r.reconcile(s, a.st.RouteTemplate)
 		}
 		if err != nil {
 			msg = err.Error()
@@ -373,8 +410,19 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Unlock()
 	switch in.Action {
+	case "mtPush", "mtRestore", "mtInspect", "mtFailover", "mtFollow":
+		if e := a.manage(in.Action, in.ID, in.Enable); e != nil {
+			fail(400, e.Error())
+		} else {
+			send(200, true)
+		}
+		return
 	case "gateway":
-		send(200, a.g.info())
+		info := a.g.info()
+		a.mu.Lock()
+		info.Deploy = a.st.Deploy
+		a.mu.Unlock()
+		send(200, info)
 		return
 	case "metrics":
 		a.stats.Lock()
@@ -409,6 +457,7 @@ func main() {
 		log.Fatal(e)
 	}
 	go app.monitor()
+	go app.watchRouter()
 	go func() {
 		for {
 			if _, e := app.work(Request{ID: "all", Action: "refresh"}, true); e != nil {

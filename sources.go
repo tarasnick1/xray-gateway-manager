@@ -24,15 +24,18 @@ type Snapshot struct {
 	Skipped int
 }
 type Service struct {
-	ID, Name         string
-	Current          Snapshot
-	Previous         *Snapshot
-	Manual, Excluded []string
-	Auto             bool
-	Error            string
-	Attempt, Applied int64
-	Live             []string
-	Observed         int64
+	Custom, Published bool
+	Route             string
+	Scope             Row
+	ID, Name          string
+	Current           Snapshot
+	Previous          *Snapshot
+	Manual, Excluded  []string
+	Auto              bool
+	Error             string
+	Attempt, Applied  int64
+	Live              []string
+	Observed          int64
 }
 
 func (s Service) effective() []string {
@@ -184,6 +187,9 @@ func download(url string) (string, error) {
 var category = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
 
 func update(s *Service, get Fetch) error {
+	if s.Custom {
+		return nil
+	}
 	id := s.ID
 	if id == "chatgpt" {
 		id = "openai"
