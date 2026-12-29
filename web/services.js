@@ -16,12 +16,21 @@ async function saveCustom(f,fields){
  await reload();detail(state.Services.find(x=>x.ID===id));message('Список сохранён. Сравните его с RouterOS.')
 }
 function routeEditor(s){
- return '<div class="routing"><h3>Проксирование</h3><p>Область действия берётся из пары правил YouTube. Ручные правила не меняются.</p>'+
+ if(s.ID==='youtube'&&!state.RouteTemplate){
+  return '<div class="routing"><h3>Проксирование YouTube</h3><p>Оставьте оба правила в WinBox. При переносе панель изменит только комментарии и сохранит условия для остальных сервисов.</p><div class="actions">'+button('adoptPreview','Перенести правила в XGM','router','',s.ID)+'</div><small>Сначала откроется предпросмотр. Изменения потребуют подтверждения.</small></div>'
+ }
+ return '<div class="routing"><h3>Проксирование</h3><p>'+(state.RouteTemplate?'Используются сохранённые условия YouTube.':'Используются условия пары правил YouTube.')+' Ручные правила не меняются.</p>'+
  '<label for="routeMode">Режим XGM</label><select id="routeMode">'+[['off','Без правил XGM'],['web','Веб · TCP 80, 443 и UDP 443'],['all','TCP и UDP · все порты']].map(([v,t])=>'<option value="'+v+'" '+(v===(s.Route||'off')?'selected':'')+'>'+t+'</option>').join('')+'</select>'+
  '<div class="actions">'+button('routePreview','Сравнить правила','router','',s.ID)+'</div><small>Сначала отправьте список. Общие IP могут затронуть и другие сайты.</small></div>'
 }
 function rulePreview(s,p,clean){
  plan=p
+ if(p.Mode==='adopt'){
+  const items=(p.Add||[]).map(x=>'<li><b>'+esc(x.ID)+'</b> · '+esc(x.Value||'Без комментария')+' → <code>'+esc(x.Fields.comment)+'</code></li>').join('')
+  const fields=Object.entries(p.Scope).map(([k,v])=>'<dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd>').join('')
+  show(s,'<h2>Перенос правил YouTube</h2><p>'+esc(state.Identity)+' · TCP 80, 443 и UDP 443</p><dl>'+fields+'</dl><h3>Новые комментарии</h3>'+(items?'<ul>'+items+'</ul>':'<p>Комментарии уже установлены.</p>')+'<p>Порядок и условия сохранятся. После переноса XGM сможет изменять, удалять и восстанавливать эти правила.</p><div class="actions">'+button('routeApply','Подтвердить перенос','check','primary',s.ID)+button('detail','Назад','','',s.ID)+'</div>')
+  return
+ }
  const summary=clean?'Очистка списка на MikroTik':'Правила Mangle'
  const lines=(p.Add||[]).map(x=>'<li>Добавить '+esc(x.Fields.protocol.toUpperCase())+' · '+esc(x.Fields['dst-port']||'все порты')+'</li>').concat((p.Remove||[]).map(x=>'<li>Удалить '+esc(x.Value)+'</li>'))
  const scope=p.Scope?'<dl>'+Object.entries(p.Scope).map(([k,v])=>'<dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd>').join('')+'</dl>':''
@@ -48,11 +57,11 @@ function serviceClick(b,act,id,s){
   f.elements.Name.value=name;f.elements.Code.value=id;f.elements.Manual.value=entries;return true
  }
  if(act==='edit'&&s?.Custom){serviceForm(s);return true}
- if(!['routePreview','routeApply','cleanPreview','cleanApply','removeLocal'].includes(act))return false
+ if(!['adoptPreview','routePreview','routeApply','cleanPreview','cleanApply','removeLocal'].includes(act))return false
  if(act==='removeLocal'&&!confirm('Удалить локальный сервис «'+s.Name+'»?'))return true
  perform(b,async()=>{
   if(act.endsWith('Preview')){
-   const p=await api(act,id,{Mode:$('#routeMode')?.value||'off'})
+   const p=act==='adoptPreview'?await api('routePreview',id,{Mode:'adopt'}):await api(act,id,{Mode:$('#routeMode')?.value||'off'})
    rulePreview(s,p,act==='cleanPreview');return
   }
   await api(act,id,{Mode:plan?.Mode||'off',Token:plan?.Token||''})

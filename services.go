@@ -88,8 +88,48 @@ func routeFields(row Row) Row {
 	return fields
 }
 
+// Adoption changes only the two comments. A retry can finish a partial migration.
+func adoptYouTube(s Service, rows []Row) (Plan, error) {
+	if s.ID != "youtube" {
+		return Plan{}, errors.New("Перенос доступен только для YouTube")
+	}
+	var pair []Row
+	for _, row := range rows {
+		if row["dst-address-list"] != "youtube" || row["chain"] != "prerouting" || row["action"] != "mark-routing" {
+			continue
+		}
+		if row["disabled"] == "true" || row["invalid"] == "true" || row["dynamic"] == "true" || !validID.MatchString(row[".id"]) {
+			return Plan{}, errors.New("Проверьте состояние правил YouTube в Mangle")
+		}
+		pair = append(pair, row)
+	}
+	if len(pair) != 2 {
+		return Plan{}, errors.New("Для переноса нужна одна пара правил YouTube. Не удаляйте её вручную")
+	}
+	// Validate all matchers with the same checks as for a new service.
+	template, err := routePlan(Service{ID: "template"}, "web", pair)
+	if err != nil {
+		return Plan{}, err
+	}
+	p := Plan{Scope: template.Scope}
+	for _, row := range pair {
+		if ownedRoute(row, s.ID) {
+			p.Matched++
+			continue
+		}
+		p.Add = append(p.Add, Change{manglePath, row[".id"], row["comment"], Row{"comment": routeTag(s.ID, row["protocol"])}})
+	}
+	return p, nil
+}
+
 // Only reuse a simple, unambiguous LAN policy. Unknown matchers must not be dropped.
 func routePlan(s Service, mode string, rows []Row) (Plan, error) {
+	if mode == "adopt" {
+		return adoptYouTube(s, rows)
+	}
+	return planFromScope(s, mode, rows, nil)
+}
+func planFromScope(s Service, mode string, rows []Row, scope Row) (Plan, error) {
 	var p Plan
 	if mode != "web" && mode != "all" && mode != "off" {
 		return p, errors.New("Неизвестный режим")
@@ -115,6 +155,12 @@ func routePlan(s Service, mode string, rows []Row) (Plan, error) {
 		if row["dst-address-list"] == s.ID && row["chain"] == "prerouting" && row["action"] == "mark-routing" {
 			return p, errors.New("Для списка уже есть ручные правила. Панель не создаёт дубликаты")
 		}
+		if scope != nil {
+			if row["dst-address-list"] == "youtube" && row["action"] == "mark-routing" && row["chain"] == "prerouting" && (!ownedRoute(row, "youtube") || !maps.Equal(scope, ruleScope(row))) {
+				return p, errors.New("Условия YouTube изменены вручную. Сверьте их перед применением")
+			}
+			continue
+		}
 		if row["dst-address-list"] != "youtube" || row["action"] != "mark-routing" || row["chain"] != "prerouting" || row["disabled"] == "true" || row["invalid"] == "true" || row["dynamic"] == "true" {
 			continue
 		}
@@ -132,6 +178,17 @@ func routePlan(s Service, mode string, rows []Row) (Plan, error) {
 		base[proto] = fields
 	}
 	if mode != "off" {
+		if scope != nil {
+			for _, proto := range []string{"tcp", "udp"} {
+				fields := maps.Clone(scope)
+				fields["protocol"] = proto
+				fields["dst-port"] = "443"
+				if proto == "tcp" {
+					fields["dst-port"] = "80,443"
+				}
+				base[proto] = fields
+			}
+		}
 		tcp, udp := base["tcp"], base["udp"]
 		if tcp == nil || udp == nil || tcp["dst-port"] != "80,443" || udp["dst-port"] != "443" || tcp["dst-address-type"] != "!local" || tcp["passthrough"] != "false" || tcp["new-routing-mark"] == "" || tcp["new-routing-mark"] == "main" ||
 			(tcp["in-interface"] == "" && tcp["in-interface-list"] == "") || strings.HasPrefix(tcp["in-interface"]+tcp["in-interface-list"], "!") {
@@ -174,6 +231,13 @@ func routePlan(s Service, mode string, rows []Row) (Plan, error) {
 	}
 	return p, nil
 }
+func ruleScope(row Row) Row {
+	f := routeFields(row)
+	delete(f, "protocol")
+	delete(f, "dst-port")
+	delete(f, "dst-address-list")
+	return f
+}
 func (r Router) routes() ([]Row, error) {
 	c, e := r.client()
 	if e != nil {
@@ -184,12 +248,17 @@ func (r Router) routes() ([]Row, error) {
 	e = r.req(c, "GET", manglePath+"?chain=prerouting", nil, &rows)
 	return rows, e
 }
-func (r Router) routePreview(s Service, mode string) (Plan, error) {
+func (r Router) routePreview(s Service, mode string, scope Row) (Plan, error) {
 	rows, e := r.routes()
 	if e != nil {
 		return Plan{}, e
 	}
-	p, e := routePlan(s, mode, rows)
+	var p Plan
+	if mode == "adopt" {
+		p, e = adoptYouTube(s, rows)
+	} else {
+		p, e = planFromScope(s, mode, rows, scope)
+	}
 	if e != nil {
 		return Plan{}, e
 	}
@@ -213,7 +282,7 @@ func (r Router) routePreview(s Service, mode string) (Plan, error) {
 	// Counter increments must not invalidate the confirmation.
 	var managed []Row
 	for _, row := range rows {
-		if ownedRoute(row, s.ID) {
+		if ownedRoute(row, s.ID) || mode == "adopt" && row["dst-address-list"] == "youtube" {
 			delete(row, "bytes")
 			delete(row, "packets")
 			delete(row, "last-matched")
@@ -266,7 +335,7 @@ func (a *App) routing(in Request, r Router, i int, s Service) (any, error) {
 		if !s.Custom || s.Route != "" {
 			return nil, errors.New("Сначала отключите проксирование пользовательского списка")
 		}
-		off, err := r.routePreview(s, "off")
+		off, err := r.routePreview(s, "off", a.st.RouteTemplate)
 		if err != nil {
 			return nil, err
 		}
@@ -278,7 +347,7 @@ func (a *App) routing(in Request, r Router, i int, s Service) (any, error) {
 		if in.Mode != "off" && s.Applied == 0 {
 			return nil, errors.New("Сначала сравните и отправьте список на MikroTik")
 		}
-		p, e = r.routePreview(s, in.Mode)
+		p, e = r.routePreview(s, in.Mode, a.st.RouteTemplate)
 	}
 	if e != nil {
 		return nil, e
@@ -304,7 +373,7 @@ func (a *App) routing(in Request, r Router, i int, s Service) (any, error) {
 		s.Published = false
 		s.Applied = 0
 	} else {
-		after, err := r.routePreview(s, in.Mode)
+		after, err := r.routePreview(s, in.Mode, a.st.RouteTemplate)
 		if err != nil {
 			return nil, err
 		}
@@ -312,6 +381,9 @@ func (a *App) routing(in Request, r Router, i int, s Service) (any, error) {
 			return nil, errors.New("Правила не совпали. Повторите сравнение")
 		}
 		s.Route = in.Mode
+		if in.Mode == "adopt" {
+			s.Route = "web"
+		}
 		s.Scope = after.Scope
 		if s.Route == "off" {
 			s.Route = ""
@@ -320,15 +392,22 @@ func (a *App) routing(in Request, r Router, i int, s Service) (any, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.st.Services[i] = s
+	if in.Mode == "adopt" && !clear {
+		a.st.RouteTemplate = maps.Clone(s.Scope)
+	}
 	label := "Mangle " + in.Mode
 	if clear {
 		label = "Очистка списка"
 	}
-	a.record(s.ID, fmt.Sprintf("%s · %s · добавлено %d, удалено %d", s.Name, label, len(p.Add), len(p.Remove)), false)
+	msg := fmt.Sprintf("%s · %s · добавлено %d, удалено %d", s.Name, label, len(p.Add), len(p.Remove))
+	if !clear && in.Mode == "adopt" {
+		msg = fmt.Sprintf("YouTube · правила переданы панели, изменено комментариев: %d", len(p.Add))
+	}
+	a.record(s.ID, msg, false)
 	return p, a.save()
 }
-func (r Router) reconcile(s Service) error {
-	p, e := r.routePreview(s, s.Route)
+func (r Router) reconcile(s Service, scope Row) error {
+	p, e := r.routePreview(s, s.Route, scope)
 	if e != nil {
 		return e
 	}
@@ -341,7 +420,7 @@ func (r Router) reconcile(s Service) error {
 	if e = r.apply(p); e != nil {
 		return e
 	}
-	after, e := r.routePreview(s, s.Route)
+	after, e := r.routePreview(s, s.Route, scope)
 	if e != nil {
 		return e
 	}

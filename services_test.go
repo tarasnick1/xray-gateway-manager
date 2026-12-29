@@ -144,7 +144,7 @@ func TestRouteLifecycle(t *testing.T) {
 				t.Fatal("port filter not cleared")
 			}
 			rows = rows[:3]
-			if e = a.st.Router.reconcile(a.st.Services[0]); e != nil || len(rows) != 4 {
+			if e = a.st.Router.reconcile(a.st.Services[0], nil); e != nil || len(rows) != 4 {
 				t.Fatal("restore", e)
 			}
 		}
@@ -165,5 +165,96 @@ func TestCleanupAfterInterruptedReplacement(t *testing.T) {
 	p, e := routePlan(Service{ID: "telegram"}, "off", rows)
 	if e != nil || len(p.Remove) != 2 {
 		t.Fatalf("cannot safely clean up partial plan: %v", e)
+	}
+}
+
+func TestYouTubeMigration(t *testing.T) {
+	rows := fixture()
+	rows[0]["comment"] = "YouTube Xray TCP"
+	rows[1]["comment"] = "YouTube Xray QUIC"
+	s := Service{ID: "youtube", Applied: 1}
+	p, e := routePlan(s, "adopt", rows)
+	if e != nil || len(p.Add) != 2 || len(p.Remove) != 0 {
+		t.Fatal(p, e)
+	}
+	for i, c := range p.Add {
+		if c.ID != rows[i][".id"] || c.Value != rows[i]["comment"] || len(c.Fields) != 1 || c.Fields["comment"] != routeTag("youtube", rows[i]["protocol"]) {
+			t.Fatal(c)
+		}
+		rows[i]["comment"] = c.Fields["comment"]
+		again, e := routePlan(s, "adopt", rows)
+		if e != nil || len(again.Add) != 1-i {
+			t.Fatal(again, e)
+		}
+	}
+	if _, e = routePlan(Service{ID: "telegram"}, "adopt", rows); e == nil {
+		t.Fatal("adopted wrong service")
+	}
+	rows[1]["in-interface"] = "other"
+	if _, e = routePlan(s, "adopt", rows); e == nil {
+		t.Fatal("scope mismatch")
+	}
+}
+
+func TestYouTubeAdoptionAPI(t *testing.T) {
+	rows := fixture()
+	rows[0]["comment"] = "YouTube Xray TCP"
+	rows[1]["comment"] = "YouTube Xray QUIC"
+	writes := 0
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		switch {
+		case q.URL.Path == "/rest/ip/route":
+			fmt.Fprint(w, `[{"routing-table":"to-youtube","active":"true"}]`)
+		case q.Method == "GET" && q.URL.Path == "/rest"+manglePath:
+			json.NewEncoder(w).Encode(rows)
+		case q.Method == "PATCH":
+			var fields Row
+			if json.NewDecoder(q.Body).Decode(&fields) != nil || len(fields) != 1 || fields["comment"] == "" {
+				t.Error("only comments may change")
+			}
+			for _, row := range rows {
+				if q.URL.Path == "/rest"+manglePath+"/"+row[".id"] {
+					row["comment"] = fields["comment"]
+					writes++
+					return
+				}
+			}
+			t.Error("unknown ID")
+		default:
+			t.Error("unexpected request", q.Method, q.URL)
+		}
+	}))
+	defer srv.Close()
+	a := App{dir: t.TempDir()}
+	a.st.Router = Router{srv.URL, "user", "secret", fingerprint(srv.Certificate().Raw)}
+	a.st.Services = []Service{{ID: "youtube", Applied: 1}}
+	in := Request{Action: "routePreview", ID: "youtube", Mode: "adopt"}
+	v, e := a.work(in, false)
+	if e != nil || writes != 0 {
+		t.Fatal(e)
+	}
+	in.Action = "routeApply"
+	in.Token = v.(Plan).Token
+	rows[0]["comment"] = "changed"
+	if _, e = a.work(in, false); e == nil || writes != 0 {
+		t.Fatal("stale comment accepted")
+	}
+	rows[0]["comment"] = "YouTube Xray TCP"
+	rows[1]["packets"] = "42"
+	if _, e = a.work(in, false); e != nil || writes != 2 {
+		t.Fatal(e, writes)
+	}
+	if a.st.Services[0].Route != "web" || a.st.RouteTemplate["in-interface"] != "br1" {
+		t.Fatal(a.st.RouteTemplate)
+	}
+	for _, id := range []string{"youtube", "telegram"} {
+		p, e := planFromScope(Service{ID: id}, "web", nil, a.st.RouteTemplate)
+		if e != nil || len(p.Add) != 2 || p.Add[0].Fields["in-interface"] != "br1" {
+			t.Fatal(p, e)
+		}
+	}
+	p, e := planFromScope(a.st.Services[0], "web", rows, a.st.RouteTemplate)
+	if e != nil || len(p.Remove)+len(p.Add) != 0 {
+		t.Fatal(p, e)
 	}
 }

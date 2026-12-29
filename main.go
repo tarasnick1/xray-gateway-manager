@@ -27,11 +27,12 @@ type Event struct {
 	Failed      bool
 }
 type State struct {
-	Deploy   Deployment
-	Services []Service
-	Router   Router
-	Identity string
-	Events   []Event
+	RouteTemplate Row
+	Deploy        Deployment
+	Services      []Service
+	Router        Router
+	Identity      string
+	Events        []Event
 }
 type App struct {
 	g        Gateway
@@ -135,6 +136,7 @@ func (a *App) work(in Request, scheduled bool) (any, error) {
 		if r != next {
 			if r.URL != next.URL || r.Pin != next.Pin {
 				a.st.Deploy = Deployment{}
+				a.st.RouteTemplate = nil
 			} else {
 				a.st.Deploy.Follow = false
 				a.st.Deploy.Failover = false
@@ -288,7 +290,7 @@ func (a *App) work(in Request, scheduled bool) (any, error) {
 			}
 		}
 		if err == nil && in.Action == "refresh" && s.Auto && s.Route != "" {
-			err = r.reconcile(s)
+			err = r.reconcile(s, a.st.RouteTemplate)
 		}
 		if err != nil {
 			msg = err.Error()
