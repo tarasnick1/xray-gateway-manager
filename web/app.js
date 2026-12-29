@@ -10,9 +10,9 @@ const pages={overview:'Обзор',proxies:'Прокси',subscriptions:'Под�
 const domainList=s=>[...new Set([...(s.Current.Entries||[]).filter(x=>!(s.Excluded||[]).includes(x)),...(s.Manual||[])])].sort()
 const isIP=x=>/^\d+\.\d+\.\d+\.\d+/.test(x)
 const time=t=>t?new Date(t*1000).toLocaleString('ru-RU',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}):'Нет данных'
-const logo=s=>'<img alt="" class="logo '+s.ID+'" src="/icons/'+(s.ID==='chatgpt'?'openai':s.ID)+'.svg">'
+const logo=s=>s.Custom?'<span class="logo custom-logo">'+esc(s.Name[0])+'</span>':'<img alt="" class="logo '+s.ID+'" src="/icons/'+(s.ID==='chatgpt'?'openai':s.ID)+'.svg">'
 const button=(act,title,ic='',cls='',id='')=>'<button class="'+cls+'" data-act="'+act+'" data-id="'+id+'" '+(!title?'aria-label="'+esc(ic==='arrow'?'Открыть '+id:act==='theme'?'Сменить тему':act==='logout'?'Выйти':'Закрыть')+'"':'')+'>'+(ic?icon(ic):'')+title+'</button>'
-const canAuto=s=>'<button role="switch" aria-checked="'+s.Auto+'" aria-label="Автосинхронизация '+s.Name+'" class="switch" data-act="auto" data-id="'+s.ID+'"></button>'
+const canAuto=s=>'<button role="switch" aria-checked="'+s.Auto+'" aria-label="Автосинхронизация '+esc(s.Name)+'" class="switch" data-act="auto" data-id="'+s.ID+'"></button>'
 function message(text){
  const el=drawer.open?$('#feedback'):toast
  el.textContent=text;el.hidden=false
@@ -77,17 +77,17 @@ function panel(title,subtitle,right=''){return '<div class="between heading"><di
 function lists(){
  const list=state.Services,entries=list.flatMap(domainList),ips=entries.filter(isIP).length
  const live=new Set(list.flatMap(s=>s.Live||[])).size;const nums=[['lists',list.length,'Сервисов'],['domains',entries.length-ips,'Доменов'],['ip',live,'IP из DNS'],['sync',list.filter(s=>s.Auto).length+' из '+list.length,'Автосинхронизация']]
- return panel(pages.lists,'Обновление раз в сутки. Управление маршрутами — в RouterOS.',button('refresh','Обновить все','refresh','primary','all'))+
+ return panel(pages.lists,'Списки адресов и правила проксирования IPv4.','<div class="actions">'+button('refresh','Обновить все','refresh','','all')+button('newService','Добавить сервис','','primary')+'</div>')+
  '<section class="panel summary">'+nums.map(([ic,n,l])=>'<div class="numbers"><div class="tile">'+icon(ic)+'</div><div><b>'+n+'</b><small>'+l+'</small></div></div>').join('')+'</section>'+
- '<section class="panel"><div class="between section"><h2>Сервисы</h2><a class="plain btn" href="#domains">Все записи '+icon('arrow')+'</a></div><table><thead><tr><th>Сервис</th><th>Домены</th><th>IP из DNS</th><th>Подсети / IP</th><th>Последняя отправка</th><th>Авто</th><th></th></tr></thead><tbody>'+
+ '<section class="panel"><div class="between section"><h2>Сервисы</h2><a class="plain btn" href="#domains">Все записи '+icon('arrow')+'</a></div><table><thead><tr><th>Сервис</th><th>Домены</th><th>IP из DNS</th><th>Подсети / IP</th><th>Последняя отправка</th><th>Авто</th><th>Прокси</th></tr></thead><tbody>'+
  list.map(s=>{
  const all=domainList(s),ip=all.filter(isIP).length
- return '<tr><td><button data-act="detail" data-id="'+s.ID+'" class="svc">'+logo(s)+'<span>'+s.Name+'<small><code>'+s.ID+'</code></small></span></button></td><td>'+ (s.Current.At?all.length-ip:'—')+'</td><td>'+(s.Observed?s.Live?.length||0:'—')+'</td><td>'+(ip||'—')+'</td><td>'+(s.Error?'<span class="bad">'+icon('alert')+'Ошибка</span>':s.Applied?'<span class="good">'+icon('check')+time(s.Applied)+'</span>':'<span class="muted">Нет отправок</span>')+'</td><td>'+canAuto(s)+'</td><td>'+button('detail','','arrow','icon',s.ID)+'</td></tr>'
- }).join('')+'</tbody></table><div class="foot row">'+icon('clock')+'В режиме «Авто» обновлённый список отправляется в '+esc(state.Identity||'RouterOS')+' раз в 24 часа.</div></section>'+
+ return '<tr><td><button data-act="detail" data-id="'+s.ID+'" class="svc">'+logo(s)+'<span>'+esc(s.Name)+'<small><code>'+s.ID+'</code></small></span></button></td><td>'+ (s.Current.At?all.length-ip:'—')+'</td><td>'+(s.Observed?s.Live?.length||0:'—')+'</td><td>'+(ip||'—')+'</td><td>'+(s.Error?'<span class="bad">'+icon('alert')+'Ошибка</span>':s.Applied?'<span class="good">'+icon('check')+time(s.Applied)+'</span>':'<span class="muted">Нет отправок</span>')+'</td><td>'+canAuto(s)+'</td><td>'+'<button class="route-state plain" data-act="detail" data-route="'+s.ID+'" data-id="'+s.ID+'">Проверка…</button>'+'</td></tr>'
+ }).join('')+'</tbody></table><div class="foot row">'+icon('clock')+'«Авто» сверяет списки и восстанавливает ранее включённые правила XGM на '+esc(state.Identity||'RouterOS')+' раз в 24 часа.</div></section>'+
  '<section class="panel lower"><div class="section between"><h2>Последние события</h2><a class="plain btn" href="#logs">Весь журнал '+icon('arrow')+'</a></div>'+events((state.Events||[]).slice(0,3))+'</section>'
 }
 function domains(){
- return panel(pages.domains,'Снимок динамических IP из RouterOS и записи из источников.',button('dns','Обновить IP','refresh','primary','all'))+'<section class="panel"><div class="tool"><input id="query" aria-label="Поиск" placeholder="Поиск домена или IP…"><select id="service" aria-label="Сервис"><option value="">Все сервисы</option>'+state.Services.map(s=>'<option value="'+s.ID+'">'+s.Name+'</option>').join('')+'</select><select id="type" aria-label="Тип записи"><option value="">Все типы</option><option>Домен</option><option>IPv4 / CIDR</option><option>DNS RouterOS</option><option>Вручную</option><option>Исключено</option></select></div><div id="entries"></div></section>'
+ return panel(pages.domains,'Снимок динамических IP из RouterOS и записи из источников.',button('dns','Обновить IP','refresh','primary','all'))+'<section class="panel"><div class="tool"><input id="query" aria-label="Поиск" placeholder="Поиск домена или IP…"><select id="service" aria-label="Сервис"><option value="">Все сервисы</option>'+state.Services.map(s=>'<option value="'+s.ID+'">'+esc(s.Name)+'</option>').join('')+'</select><select id="type" aria-label="Тип записи"><option value="">Все типы</option><option>Домен</option><option>IPv4 / CIDR</option><option>DNS RouterOS</option><option>Вручную</option><option>Исключено</option></select></div><div id="entries"></div></section>'
 }
 function filter(){
  const a=[],q=$('#query').value.toLowerCase(),svc=$('#service').value,type=$('#type').value
@@ -99,7 +99,7 @@ function filter(){
  for(const v of s.Live||[])a.push([s,v,'DNS RouterOS'])
  }
  const rows=a.filter(([s,v,k])=>(!type||type===k)&&v.includes(q))
- $('#entries').innerHTML='<div class="foot between"><span>Записей: '+rows.length+'</span>'+(svc?button('edit','Изменить список','edit','plain',svc):'')+'</div>'+ (rows.map(([s,v,k])=>'<div class="entry"><code>'+esc(v)+'</code><button class="plain" data-act="detail" data-id="'+s.ID+'">'+s.Name+'</button><small>'+k+'</small></div>').join('')||'<p class="empty">Нет подходящих записей</p>')
+ $('#entries').innerHTML='<div class="foot between"><span>Записей: '+rows.length+'</span>'+(svc?button('edit','Изменить список','edit','plain',svc):'')+'</div>'+ (rows.map(([s,v,k])=>'<div class="entry"><code>'+esc(v)+'</code><button class="plain" data-act="detail" data-id="'+s.ID+'">'+esc(s.Name)+'</button><small>'+k+'</small></div>').join('')||'<p class="empty">Нет подходящих записей</p>')
 }
 function router(){
  const r=state.Router
@@ -113,17 +113,18 @@ function render(){
  const nav=$('nav'),active=nav.querySelector('.active')
  if(active&&nav.scrollWidth>nav.clientWidth)nav.scrollLeft=active.offsetLeft-nav.offsetLeft-(nav.clientWidth-active.offsetWidth)/2
  if(page==='proxies')proxyRows()
+ if(page==='lists')readRoutes()
  if(page==='domains'){$('#service').value=location.hash.split('/')[1]||'';filter()}
 }
 function show(s,content){
  service=s.ID
- drawer.innerHTML='<div class="head between"><div class="row">'+logo(s)+'<h2 id="dt">'+s.Name+'</h2></div>'+button('close','','x','icon')+'</div><div class="pad">'+content+'<div id="feedback" class="note" role="status" hidden></div></div>'
+ drawer.innerHTML='<div class="head between"><div class="row">'+logo(s)+'<h2 id="dt">'+esc(s.Name)+'</h2></div>'+button('close','','x','icon')+'</div><div class="pad">'+content+'<div id="feedback" class="note" role="status" hidden></div></div>'
  if(!drawer.open)drawer.showModal()
  drawer.scrollTop=0
 }
 function detail(s){
  const src='https://github.com/v2fly/domain-list-community/blob/master/data/'+(s.ID==='chatgpt'?'openai':s.ID)
- show(s,'<dl><dt>Список RouterOS</dt><dd><code>'+s.ID+'</code></dd><dt>Загружено</dt><dd>'+time(s.Current.At)+'</dd><dt>Отправлено</dt><dd>'+time(s.Applied)+'</dd><dt>Динамические IP</dt><dd>'+(s.Observed?s.Live?.length||0:'—')+'</dd><dt>Снимок DNS</dt><dd>'+time(s.Observed)+'</dd><dt>Записей пропущено</dt><dd>'+s.Current.Skipped+'</dd></dl><div class="row between section">Автосинхронизация '+canAuto(s)+'</div><div class="actions">'+button('preview','Сравнить с RouterOS','sync','primary',s.ID)+button('refresh','Обновить','refresh','',s.ID)+'</div><div class="actions"><a class="btn" href="#domains/'+s.ID+'">Все записи</a>'+button('edit','Редактировать','edit','',s.ID)+'</div>'+(s.Error?'<div class="note errors">'+esc(s.Error)+'</div>':'')+'<h3>Источники</h3><a href="'+src+'" target="_blank" rel="noopener">v2fly / domain-list-community ↗</a>'+(s.ID==='telegram'?'<br><a target="_blank" rel="noopener" href="https://core.telegram.org/resources/cidr.txt">Telegram CIDR ↗</a>':'')+'<div class="note">DNS-записи FWD добавляют IP в список при запросах клиентов. Пропускаются реклама, телеметрия, IPv6 и неподдерживаемые шаблоны. Для Instagram и WhatsApp выбран ограниченный набор основных доменов.</div>'+(s.Previous?'<div class="actions">'+button('rollback','Вернуть снимок от '+time(s.Previous.At),'logs','',s.ID)+'</div>':''))
+ show(s,'<dl><dt>Список RouterOS</dt><dd><code>'+s.ID+'</code></dd><dt>Загружено</dt><dd>'+time(s.Current.At)+'</dd><dt>Отправлено</dt><dd>'+time(s.Applied)+'</dd><dt>Динамические IP</dt><dd>'+(s.Observed?s.Live?.length||0:'—')+'</dd><dt>Снимок DNS</dt><dd>'+time(s.Observed)+'</dd><dt>Записей пропущено</dt><dd>'+s.Current.Skipped+'</dd></dl><div class="row between section">Автосинхронизация '+canAuto(s)+'</div><div class="actions">'+button('preview','Сравнить с RouterOS','sync','primary',s.ID)+button('refresh','Обновить','refresh','',s.ID)+'</div><div class="actions"><a class="btn" href="#domains/'+s.ID+'">Все записи</a>'+button('edit','Редактировать','edit','',s.ID)+'</div>'+(s.Error?'<div class="note errors">'+esc(s.Error)+'</div>':'')+routeEditor(s)+(s.Custom?'<h3>Ручной список</h3><p>Внешние источники не загружаются.</p><div class="actions">'+(s.Published?button('cleanPreview','Очистить на роутере','','',s.ID):button('removeLocal','Удалить сервис','','',s.ID))+'</div>':'<h3>Источники</h3><a href="'+src+'" target="_blank" rel="noopener">v2fly / domain-list-community ↗</a>'+(s.ID==='telegram'?'<br><a target="_blank" rel="noopener" href="https://core.telegram.org/resources/cidr.txt">Telegram CIDR ↗</a>':'')+'<div class="note">DNS-записи FWD добавляют IP в список при запросах клиентов. Пропускаются реклама, телеметрия, IPv6 и неподдерживаемые шаблоны. Для Instagram и WhatsApp выбран ограниченный набор основных доменов.</div>')+(s.Previous?'<div class="actions">'+button('rollback','Вернуть снимок от '+time(s.Previous.At),'logs','',s.ID)+'</div>':''))
 }
 function edit(s){show(s,'<form id="edit"><h2>Домены и IP</h2><p>Одна запись в строке. Домен включает поддомены. Для точного совпадения добавьте full: перед именем.</p><label for="manual">Добавить вручную</label><textarea id="manual" name="Manual" rows="6" placeholder="example.org&#10;full:api.example.org">'+esc((s.Manual||[]).join('\n'))+'</textarea><label for="excluded">Исключить из источника</label><textarea id="excluded" name="Excluded" rows="5">'+esc((s.Excluded||[]).join('\n'))+'</textarea><p>После сохранения автосинхронизация приостановится до проверки изменений.</p><div class="actions"><button class="primary">Сохранить локально</button></div></form>')}
 function preview(s,p){
@@ -146,6 +147,7 @@ document.addEventListener('click',e=>{
  const act=b.dataset.act,id=b.dataset.id,s=state?.Services.find(x=>x.ID===id)
  if(act==='close'){drawer.close();return}
  if(act==='theme'){localStorage.theme=document.documentElement.classList.toggle('dark')?'dark':'light';return}
+ if(serviceClick(b,act,id,s)){e.preventDefault();return}
  if(handleGateway(b,act,id))return
  if(act==='detail'){detail(s);return}
  if(act==='edit'){edit(s);return}
@@ -164,6 +166,7 @@ document.addEventListener('submit',e=>{
  e.preventDefault();const f=e.target,fields=Object.fromEntries(new FormData(f))
  if(f.id==='passwordForm'){submitPassword(f,fields);return}
  if(f.id==='login'){perform(f.querySelector('button'),async()=>{await api('login','',fields);f.reset();await enter()});return}
+ if(f.id==='customService'){perform(f.querySelector('.primary'),()=>saveCustom(f,fields));return}
  if(f.id==='feedForm'){submitFeed(f,fields);return}
  perform(f.querySelector('button'),async()=>{
  await api(({router:'connect',edit:'edit'})[f.id],f.id==='edit'?service:'',fields)

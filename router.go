@@ -25,6 +25,8 @@ type Change struct {
 	Fields          Row
 }
 type Plan struct {
+	Scope           Row
+	Mode            string
 	Add, Remove     []Change
 	Live, Protected []string
 	Matched         int
@@ -79,6 +81,14 @@ func (r Router) req(c *http.Client, method, path string, v any, out any) error {
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		if path == "/file/read" {
+			var problem struct{ Detail string }
+			// Do not expose arbitrary response content from RouterOS to the browser or logs.
+			_ = json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&problem)
+			if problem.Detail == "not enough permissions (9)" || res.StatusCode == http.StatusForbidden {
+				return errors.New("RouterOS отказал в чтении /file/read. Проверьте ftp и test. Если права уже добавлены, завершите старый сеанс пользователя панели в WinBox и повторите проверку")
+			}
+		}
 		return fmt.Errorf("RouterOS %s %s: HTTP %d", method, strings.Split(path, "?")[0], res.StatusCode)
 	}
 	if out != nil {
@@ -113,7 +123,9 @@ func (r Router) preview(s Service) (Plan, error) {
 	if e = r.req(c, "GET", ipPath+"?list="+url.QueryEscape(s.ID)+"&.proplist=.id,address,comment,list,dynamic,disabled", nil, &a); e != nil {
 		return Plan{}, e
 	}
-	return plan(s, d, a), nil
+	p := plan(s, d, a)
+	p.Token = fingerprint([]byte(r.URL + "|" + r.Pin + "|" + p.Token))
+	return p, nil
 }
 func plan(s Service, d, a []Row) Plan {
 	p := Plan{}

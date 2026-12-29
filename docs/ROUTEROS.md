@@ -459,11 +459,13 @@ exit
 
 ### Подготовьте HTTPS
 
-В WinBox проверьте дату, NTP, IP → Services → www-ssl и существующие сертификаты. Если сервис уже настроен, не затирайте привязки и ограничения доступа. На новой установке создайте сертификат с закрытым ключом и SAN адреса роутера. Например, в доверенной локальной сети можно использовать самоподписанный сертификат с проверкой отпечатка.
+В WinBox проверьте дату, NTP, IP → Services → www-ssl и существующие сертификаты. Если сервис уже настроен, не затирайте привязки и ограничения доступа. На новой установке создайте сертификат с закрытым ключом и SAN адреса роутера. Ниже показан отдельный локальный CA. Если шаблон xgm-tls уже есть, не создавайте его повторно. При занятом reverse-proxy порте 443 выберите свободный порт, например 8443, и укажите его также в адресе панели и правилах input.
 
 ```routeros
+/certificate add name=xgm-ca common-name=xgm-ca key-usage=key-cert-sign,crl-sign days-valid=3650
+/certificate sign xgm-ca
 /certificate add name=xgm-tls common-name=xgm-router subject-alt-name=IP:192.168.88.1 key-usage=digital-signature,key-encipherment,tls-server days-valid=365
-/certificate sign xgm-tls
+/certificate sign xgm-tls ca=xgm-ca
 /certificate print detail where name="xgm-tls"
 /ip service print detail where name="www-ssl"
 ```
@@ -503,7 +505,7 @@ exit
 
 После подключения откройте [Списки сервисов → YouTube](PANEL.md#lists). Перед отправкой проверьте имя роутера в шапке панели.
 
-Панель пишет свои записи с комментарием `xgm:<сервис>`. Не присваивайте такой комментарий ручным правилам. Маршрутизация, SSH, файлы и конфигурация активного Xray на MikroTik через панель не изменяются.
+Панель пишет свои записи с комментарием `xgm:<сервис>`. Не присваивайте такой комментарий ручным правилам. Для [управления Mangle](PANEL.md#service-routing) зарезервированы комментарии `xgm:route:<код>:tcp` и `xgm:route:<код>:udp`. Не копируйте их в ручные правила. Для списков и Mangle не нужны дополнительные файловые права. [Передача профиля](MIKROTIK-XRAY.md) включается отдельно.
 
 <a id="upgrade"></a>
 

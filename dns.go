@@ -34,7 +34,21 @@ func (r Router) probe(s Service) error {
 	res := net.Resolver{PreferGo: true, Dial: func(c context.Context, n, _ string) (net.Conn, error) { return new(net.Dialer).DialContext(c, n, addr) }}
 	var ok atomic.Int32
 	var group sync.WaitGroup
-	for _, host := range probes[s.ID] {
+	hosts := probes[s.ID]
+	if s.Custom {
+		for _, v := range s.effective() {
+			if !isIP(v) {
+				hosts = append(hosts, strings.TrimPrefix(v, "full:"))
+			}
+			if len(hosts) == 5 {
+				break
+			}
+		}
+		if len(hosts) == 0 {
+			return nil
+		}
+	}
+	for _, host := range hosts {
 		included := false
 		for _, v := range s.effective() {
 			if host == strings.TrimPrefix(v, "full:") || strings.HasSuffix(host, "."+v) {

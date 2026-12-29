@@ -55,7 +55,7 @@ function submitFeed(f,fields){
 function proxyPage(){
  const feed=location.hash.split('/')[1]
  return panel('Прокси','Тест через Xray измеряет время ответа YouTube по HTTPS.',gw.Nodes.length?button('batch','Проверить все','pulse','primary'):'')+
- '<section class="panel"><div id="switcher">'+switcher()+'</div>'+
+ '<div id="mtDeploy">'+routerDeploy()+'</div><section class="panel"><div id="switcher">'+switcher()+'</div>'+
  (gw.Nodes.length?'<div class="tool"><input id="nodeSearch" type="search" aria-label="Найти прокси" placeholder="Страна, город, сервер…"><select id="provider" aria-label="Подписка"><option value="">Все подписки</option>'+gw.Feeds.map(f=>'<option value="'+f.ID+'" '+(feed===f.ID?'selected':'')+'>'+esc(f.Name)+'</option>').join('')+'</select><select id="availability" aria-label="Статус"><option value="">Все статусы</option><option value="ok">Ответили</option><option value="fail">Ошибка</option><option value="new">Без проверки</option></select><select id="sortNodes" aria-label="Порядок"><option value="">По подписке</option><option value="fast">Сначала быстрые</option><option value="name">По названию</option></select></div><div id="nodes"></div>':'<div class="empty">'+more('subscriptions','Добавить подписку')+'</div>')+'</section>'
 }
 function switcher(){
@@ -85,10 +85,12 @@ async function updateGateway(){
  setGateway(fresh)
  if(!state)return
  if(oldBatch&&!gw.Batch){state=await api('state');message(state.Events?.[0]?.ID==='gateway'?state.Events[0].Message:'Проверка завершена')}
+ if($('#mtDeploy')&&(prior.Active!==gw.Active||prior.Running!==gw.Running||JSON.stringify(prior.Deploy)!==JSON.stringify(gw.Deploy)))$('#mtDeploy').innerHTML=routerDeploy()
  if($('#switcher')&&JSON.stringify({...prior,Bytes:0})!==JSON.stringify({...gw,Bytes:0})){$('#switcher').innerHTML=switcher();proxyRows()}
  if($('#live')){samples=await api('metrics')||[];if($('#live'))$('#live').innerHTML=dashboard()}
 }
 function handleGateway(b,act,id){
+ if(act.startsWith('mt')){deployClick(b,act,id);return true}
  if(['newFeed','editFeed'].includes(act)){feedDrawer(gw.Feeds.find(x=>x.ID===id));return true}
  if(!['feed','test','switch','batch','forget','stop','cancel'].includes(act))return false
  if(act==='forget'&&!confirm('Удалить подписку и все её прокси из панели?'))return true
@@ -111,3 +113,27 @@ async function tick(){
  setTimeout(tick,gw?.Batch||gw?.Testing?1200:5000)
 }
 setTimeout(tick,2500)
+
+function routerDeploy(){
+ const d=gw.Deploy||{}, n=selected()
+ const flag=(act,text,on)=>'<div class="between"><span>'+text+'</span><button role="switch" aria-checked="'+!!on+'" aria-label="'+text+'" class="switch" data-act="'+act+'"></button></div>'
+ const note=d.Pending?'Проверьте состояние xray-v5. Сохранена резервная копия.':d.Message||'Сначала нажмите «Проверить доступ», затем «Отправить профиль». После отправки можно включить автоматическое обновление.'
+ return '<section class="panel mt-deploy"><div class="between"><div><h2>Xray на MikroTik</h2><p>'+esc(state.Identity||'Подключите роутер')+' · xray-v5</p></div><div class="actions">'+button('mtInspect','Проверить доступ','pulse')+(d.Backup?button('mtRestore','Восстановить','','ghost'):'')+(n&&gw.Running&&!d.Pending?button('mtPush','Отправить профиль','','primary',n.ID):'')+'</div></div>'+
+ '<div class="mt-info"><div><small>Последняя отправка</small><b>'+esc(d.Name||'Профиль ещё не отправлен')+'</b><small>'+esc(d.Changed?time(d.Changed):'/xray-config/config.json')+'</small></div><div>'+flag('mtFollow','Обновлять при смене сервера',d.Follow)+flag('mtFailover','Выбирать запасной сервер',d.Failover)+'</div></div>'+
+ '<p role="status">'+esc(note)+'</p><small>При смене профиля xray-v5 перезапускается. Панель проверяет YouTube со своего хоста каждую минуту. После трёх сбоев выбирает рабочий узел той же подписки.'+(d.Checked?' Проверка '+time(d.Checked)+' · сбоев подряд '+d.Failures:'')+'</small></section>'
+}
+function deployClick(b,act,id){
+ const d=gw.Deploy||{}, enable=act==='mtFollow'?!d.Follow:!d.Failover
+ if(enable&&['mtFollow','mtFailover'].includes(act)){
+  if(d.Pending){message('Сначала проверьте состояние xray-v5 и резервную копию.');return}
+  if(!d.Node||d.Node!==gw.Active||!gw.Running){message('Сначала проверьте доступ и нажмите «Отправить профиль» для активного сервера.');return}
+ }
+ if(act==='mtPush'&&!confirm('Заменить весь config.json на '+state.Identity+' профилем «'+selected()?.Name+'»? Панель сохранит копию и перезапустит xray-v5. Связь через прокси прервётся.'))return
+ if(act==='mtRestore'&&!confirm('Вернуть предыдущий файл, отключить автоматику и перезапустить xray-v5?'))return
+ if(enable&&['mtFollow','mtFailover'].includes(act)&&!confirm('Разрешить замену файла и перезапуск xray-v5 при смене профиля? '+(act==='mtFailover'?'Панель также сможет менять сервер самостоятельно.':'Ожидание до минуты.')))return
+ perform(b,async()=>{
+  try{await api(act,id,{Enable:enable})}
+  finally{if(state)await reload()}
+  message(gw.Deploy.Message)
+ })
+}
